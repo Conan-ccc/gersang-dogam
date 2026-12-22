@@ -1,6 +1,21 @@
-import {drop,enhance,damage,craft,sale,monsterElement,effectiveElement} from './calc.js'
+import {drop,enhance,damage,craft,sale,monsterElement,effectiveElement,
+  cleanInventory,dismantleIndex,skillIndex,lowElementWarning} from './calc.js'
 
 const main=document.querySelector('main'), nav=document.querySelector('nav')
+document.querySelector('.skip').onclick=e=>{
+  e.preventDefault()
+  main.focus()
+  main.scrollIntoView()
+}
+let focusDetail=false
+function focusHeading() {
+  const heading=main.querySelector('article h2')
+  if(heading) {
+    heading.tabIndex=-1
+    heading.focus()
+    heading.scrollIntoView({block:'nearest'})
+  }
+}
 function el(tag,...children) {
   const [name,cls]=tag.split('.'), node=document.createElement(name)
   if(cls) node.className=cls
@@ -33,7 +48,11 @@ function input(type,value,fn) {
   return x
 }
 function num(value,fn,max=1e12,min=0,step=1) {
-  return Object.assign(input('number',value,fn),{min,max,step})
+  const x=Object.assign(input('number',value,fn),{min,max,step})
+  x.onchange=x.onblur=()=>{
+    if(x.value!=='' || !x.optional) x.value=val(x)
+  }
+  return x
 }
 function val(x) {
   const v=Math.min(+x.max,Math.max(+x.min,+x.value))
@@ -56,8 +75,12 @@ const title=t=>el('h3',t)
 function table(headers,rows) {
   if(!rows.length) return el('p','자료 없음')
   const tr=(tag,row)=>el('tr',...row.map(c=>el(tag,c)))
-  return el('div.scroll',el('table',el('thead',tr('th',headers.split('|'))),
+  const wrap=el('div.scroll',el('table',el('thead',tr('th',headers.split('|'))),
     el('tbody',...rows.map(r=>tr('td',r)))))
+  wrap.tabIndex=0
+  wrap.setAttribute('role','region')
+  wrap.setAttribute('aria-label',headers.split('|').join(', ')+' 표')
+  return wrap
 }
 const initials='ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ'
 const norm=s=>s.toLowerCase().replace(/\s/g,'')
@@ -134,6 +157,11 @@ function catalog(tab,id) {
       const entries=results.slice(offset,offset+40)
       for(const x of entries) {
         const a=link(tab+'/'+key(x),el('b',label(x)),el('small',note(x)))
+        a.onclick=e=>{
+          if(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey) return
+          if(a.hash===location.hash) focusHeading()
+          else focusDetail=true
+        }
         if(mon) a.append(el('small','체력 '+fmt(x.hp)+' · 저항(타격/마법) '+x.res.map(n=>fmt(n)).join('/')),el('strong.affinity',affinity(x)))
         if(x===(selected||results[0])) a.setAttribute('aria-current','true')
         list.append(a)
@@ -166,27 +194,37 @@ function monsterView(box,m) {
   update()
 }
 function itemView(box,x) {
+  const variants=dismantle.get(x.name)??[]
+  const duplicate=variants.length && items.some(i=>i.name===x.name&&i.code!==x.code)
   const sources=monsters.flatMap(m=>m.drops.filter(d=>d[0]===x.code).map(([,r,s])=>[m,r,s])).sort((a,b)=>b[1]-a[1])
   box.append(el('p',x.desc),title('드랍 몬스터'),table('몬스터|드랍률|구분',sources.map(([m,r,s])=>
     [link('monster/'+m.code,describe(m)),pct(r==null?null:r/1000),s?'솔로':'공통'])),
     title('제작 및 획득'),el('p',x.make||'-'),el('p',x.path||'-'),
     ...recipes.filter(r=>r.out===x.code).map(r=>el('p',recipeLink(r))),
-    title('분해 결과'),table('아이템|수량|확률',dismantle.filter(d=>d.name===x.name).flatMap(d=>d.out.map(([c,n,p])=>[item(c),fmt(n),pct(p)]))),
+    title('분해 결과'),...(duplicate?[el('p','같은 이름의 아이템이 여러 개라 분해 결과를 함께 표시해.')]:[]),
+    table('등급|주술|아이템|수량|확률',variants.map(d=>[d.grade,d.spell,
+      ...[([c])=>item(c),([,n])=>fmt(n),([,,p])=>pct(p)].map(column=>
+        el('div.outputs',...d.out.map(row=>el('div',column(row)))))])),
     title('재료로 쓰이는 제작법'),table('결과물|필요 수량',recipes.flatMap(r=>r.mats.filter(d=>d[0]===x.code).map(([,n,p])=>[recipeLink(r),fmt(n)+(p?' (+'+p+'강)':'')]))))
 }
 
+function evolution(r) {
+  if(r.kind!=='진화') return ''
+  return ' · 성공률 '+pct(r.rate)+(r.rate!=null&&r.rate<100?' · 1회 시도 기준':'')
+}
 function craftView(box,r) {
   const qty=num(1,draw,1e8,1), price=num('',draw), tax=num(0,draw,100,0,'any')
+  price.optional=true
   const tree=el('div'), totals=el('div'), result=el('div.result'), warning=el('p')
   const choices={}, storage='dogam.inventory'
   let inventory={}
-  try {inventory=JSON.parse(localStorage.getItem(storage))||{}} catch {warning.textContent='저장 자료를 열 수 없어.'}
+  try {inventory=cleanInventory(JSON.parse(localStorage.getItem(storage)))} catch {warning.textContent='저장 자료를 열 수 없어.'}
   function save() {
     try {localStorage.setItem(storage,JSON.stringify(inventory))}
     catch {warning.textContent='이 환경에서는 저장할 수 없어.'}
   }
   box.append(item(r.out),el('p','회당 '+fmt(r.yield)+'개 · 수수료 '+fmt(r.fee)+' · 작업량 '+fmt(r.work),
-    r.tools.length?' · '+r.tools.join(', '):'',r.req?' · 요구 레벨 '+fmt(r.req.level):'',r.kind==='진화'?' · 성공률 '+pct(r.rate):''),
+    r.tools.length?' · '+r.tools.join(', '):'',r.req?' · 요구 레벨 '+fmt(r.req.level):'',evolution(r)),
     ...recipes.filter(x=>x.out===r.out&&x!==r).map(x=>el('p',recipeLink(x))),
     grid(field('필요 수량',qty),field('개당 판매가',price),field('판매 수수료율 (%)',tax)),
     result,title('재료 트리'),tree,title('전체 재료 합계'),totals,
@@ -195,7 +233,7 @@ function craftView(box,r) {
     const plan=craft(r,val(qty),recipes,choices,inventory)
     const [unit,profit]=sale(plan.total,plan.produced,val(price),val(tax))
     const partial=plan.missing||plan.unknown||plan.enhancement
-    result.replaceChildren(el('b',plan.produced/r.yield+'회 · '+plan.produced+'개 생산'),
+    result.replaceChildren(el('b',fmt(plan.produced/r.yield)+'회 · '+fmt(plan.produced)+'개 생산'),
       el('h2',(partial?'부분 합계 ':'총비용 ')+fmt(plan.total)+'냥'),
       el('strong', [plan.missing?'단가 없는 재료 '+plan.missing+'개':'',plan.unknown?'미상 수수료 제외':'',plan.enhancement?'직접 제작 후 강화 비용 제외':''].filter(Boolean).join(' · ')),
       el('p','확인된 수수료 '+(plan.unknown&&!plan.fees?'-':fmt(plan.fees))+' · 개당 '+fmt(unit,2)+'냥'),
@@ -208,7 +246,7 @@ function craftView(box,r) {
           ()=>{choices[t.id]=s.value;draw()},choices[t.id])
         s.setAttribute('aria-label',name(t.code)+' 조달 방식')
         line.append(s)
-        if(t.sub) line.append(el('small',Math.ceil(t.shortage/t.sub.yield)+'회'))
+        if(t.sub) line.append(el('small',fmt(Math.ceil(t.shortage/t.sub.yield))+'회'+evolution(t.sub)))
       }
       return line
     }))
@@ -225,6 +263,7 @@ function craftView(box,r) {
           x.focus({preventScroll:true})
         }
       })
+      x.optional=true
       x.id=k+row.key
       x.setAttribute('aria-label',name(row.code)+(k==='stock'?' 보유량':' 단가'))
       return x
@@ -278,7 +317,7 @@ function spellView(){
 }
 
 function damageView(id,idx) {
-  const skill=select(skills.map(s=>[s.idx,s.name+' · '+s.who.join(', ')]),load,skills[idx]?idx:0)
+  const skill=select(skills.map(s=>[s.idx,s.name+' · '+s.who.join(', ')]),load,skillIndex(idx,skills.length))
   const target=select(monsters.map(m=>[m.code,describe(m)]),draw,monsters.some(m=>m.code===id)?id:monsters[0].code)
   function filterSelect(list,control,describe) {
     const search=input('search','',()=>{
@@ -301,7 +340,7 @@ function damageView(id,idx) {
   const manual=select(['종류 미확인',...elements],draw)
   const choose=field('상대 속성 종류가 미확인이야. 직접 선택해 줘.',manual)
   let previous
-  const coef=stats.map(()=>num('',draw,1e9,-1e9,'any'))
+  const coef=stats.map(()=>Object.assign(num('',draw,1e9,-1e9,'any'),{optional:true}))
   const specs=['A','B'].map(letter=>{
     const values=[1000,0,0,0,0,1,0,0,0,70].map(n=>num(n,draw,1e12,0,'any'))
     const element=select(elements,draw)
@@ -310,7 +349,7 @@ function damageView(id,idx) {
     return {values,element,decrease,box:el('section',title('스펙 '+letter),
       grid(...values.map((v,i)=>field(labels[i],v)),field('내 속성',element),field('속성값 감소',decrease)))}
   })
-  main.append(el('article',el('h2','딜 계산기'),grid(el('div',field('용병·스킬 검색',filterSelect(skills,skill,s=>s.name+' · '+s.who.join(', '))),field('용병 스킬',skill)),
+  main.append(el('article.damage',el('h2','딜 계산기'),grid(el('div',field('용병·스킬 검색',filterSelect(skills,skill,s=>s.name+' · '+s.who.join(', '))),field('용병 스킬',skill)),
     el('div',field('몬스터 검색',filterSelect(monsters,target,describe)),field('상대 몬스터',target))),field('저항 종류',type),info,
     choose,title('스킬 계수'),formula,grid(...coef.map((x,i)=>field(stats[i],x))),result,
     el('div.pair',...specs.map(s=>s.box)),el('p','속성 배율은 유저 계산기 식을 적용한 참고값이야. 명중률 보정 스킬은 명중률을 70으로 나눠 적용해.')))
@@ -332,14 +371,18 @@ function damageView(id,idx) {
     const enemy=choose.hidden?kind:manual.value
     info.textContent='체력 '+fmt(m.hp)+' · 타격 저항 '+fmt(m.res[0])+' · 마법 저항 '+fmt(m.res[1])+
       ' · 상대 속성 '+enemy+' · 상대 속성값 '+fmt(m.elv)
+    const warnings=[]
     const ds=specs.map(({values,element,decrease})=>{
       const v=values.map(val)
-      return damage(coef.map(x=>x.value===''?null:val(x)),v.slice(0,6),m.res[type.selectedIndex],v[6],
+      warnings.push(lowElementWarning(element.value,v[7],enemy,effectiveElement(m.elv,val(decrease))))
+      if(coef.every(x=>x.value==='')) return null
+      return damage(coef.map(val),v.slice(0,6),m.res[type.selectedIndex],v[6],
         element.value,v[7],enemy,m.elv,v[8],s.acc?v[9]:null,val(decrease))
     })
     result.replaceChildren(grid(...ds.map((d,i)=>el('div',el('small',(i?'B':'A')+' 예상 데미지'),el('h2',fmt(d)),
       '필요 타수 '+(d>0&&m.hp!=null?fmt(Math.ceil(m.hp/d)):'-'),
-      el('p','적용 상대 속성값 '+fmt(effectiveElement(m.elv,val(specs[i].decrease))))))),
+      el('p','적용 상대 속성값 '+fmt(effectiveElement(m.elv,val(specs[i].decrease)))),
+      warnings[i]?el('strong','내 속성값이 너무 낮아서 이 식으로는 실제와 다를 수 있어'):''))),
       el('b','A 대비 B 증가율 '+pct(ds[0]>0&&ds[1]!=null?(ds[1]/ds[0]-1)*100:null)))
   }
   load()
@@ -361,6 +404,8 @@ function render() {
     else catalog(tab,id)
   }
   window.scrollTo(0,0)
+  if(focusDetail) focusHeading()
+  focusDetail=false
 }
 async function init(){
   ;[monsters,items,recipes,dismantle,skills,spells,gear]=await Promise.all(files.map(async file=>{
@@ -369,6 +414,7 @@ async function init(){
     return r.json()
   }))
   byCode=new Map(items.map(x=>[x.code,x]))
+  dismantle=dismantleIndex(dismantle)
   for(const x of [...monsters,...items,...recipes,...skills]) {
     x.search=index([x.name??name(x.out),x.cat,x.sub,x.station,x.kind,x.code,...(x.who||[])].join(' '))
   }

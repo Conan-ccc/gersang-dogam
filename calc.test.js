@@ -90,3 +90,57 @@ test('제작 잉여분을 다음 가지에서 재사용',()=>{
   assert.equal(p.fees,120)
   assert.equal(p.rows[1].need,1)
 })
+
+import {dismantleIndex,cleanInventory,skillIndex,lowElementWarning} from './js/calc.js'
+import items from './data/items.json' with {type:'json'}
+import records from './data/dismantle.json' with {type:'json'}
+
+test('분해명 접두사 분리와 원본 연결 수',()=>{
+  const index=dismantleIndex(records)
+  assert.equal(records.length,1268)
+  const names=new Set(items.map(i=>i.name))
+  let linked=0
+  for(const name of names) linked+=index.get(name)?.length??0
+  assert.equal(linked,1235)
+  assert.deepEqual(['짚신','삼베두건','비호투구'].map(n=>index.get(n).length),[3,5,5])
+  assert.equal(index.get('짚신')[0].grade,'1등급')
+  assert.equal(index.get('짚신')[0].spell,'대강 만든')
+})
+
+test('비정상 저장값은 무시하고 정상 단가와 보유량만 반영',()=>{
+  for(const input of [null,123,'hello',[],{'2+0':123},{'2+0':{price:-1,stock:'abc'}},
+    {'2+0':{price:Infinity,stock:NaN}},{'2+0':{price:'100',stock:-5}}]){
+    assert.deepEqual(cleanInventory(input),{})
+    const plan=craft(root,1,[],{},input)
+    assert.equal(plan.total,100)
+    assert.equal(plan.missing,2)
+  }
+  assert.deepEqual(cleanInventory({'2+0':{stock:0,price:-2}}),{'2+0':{stock:0}})
+})
+
+test('스킬 번호는 배열 범위 내 정수만 허용',()=>{
+  for(const raw of ['push','length','constructor','-1','1.2','2','1e0',undefined]) assert.equal(skillIndex(raw,2),0)
+  assert.equal(skillIndex('1',2),1)
+})
+
+test('유리 속성 배율 0.1 미만 경고와 하한 0 유지',()=>{
+  assert.equal(element('뇌전',0,'물',400),0)
+  assert.ok(lowElementWarning('뇌전',0,'물',400))
+  assert.ok(lowElementWarning('물',0,'불',181))
+  assert.ok(!lowElementWarning('물',0,'불',180))
+  assert.ok(!lowElementWarning('불',0,'물',400))
+})
+
+test('구매와 직접 제작 순서를 바꿔도 잉여분과 재고 차감 결과 동일',()=>{
+  for(const stock of [0,1,2]){
+    const run=reverse=>{
+      const mats=[[2,1,0],[2,2,0]]
+      if(reverse) mats.reverse()
+      const p=craft({...root,mats},1,[sub],{['r/'+(reverse?0:1)]:'s'},
+        {'2+0':{stock,price:300},'3+0':{price:10}})
+      return [p.total,p.rows[0].buy,p.rows[0].left,p.fees]
+    }
+    assert.deepEqual(run(true),run(false))
+    if(!stock) assert.deepEqual(run(true),[130,0,0,120])
+  }
+})

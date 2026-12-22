@@ -1,3 +1,33 @@
+export function dismantleIndex(records) {
+  const index=new Map()
+  for(const record of records) {
+    const match=record.name.match(/^(\d+등급)\s*<([^>]+)>\s*(.+)$/)
+    if(!match) continue
+    const [,grade,spell,name]=match
+    if(!index.has(name)) index.set(name,[])
+    index.get(name).push({grade,spell,out:record.out})
+  }
+  return index
+}
+
+export function skillIndex(raw,length) {
+  return /^\d+$/.test(raw) && Number(raw)<length ? Number(raw) : 0
+}
+
+export function cleanInventory(input) {
+  const result={}
+  const record=x=>x!==null && typeof x==='object' && !Array.isArray(x)
+  if(!record(input)) return result
+  for(const [key,entry] of Object.entries(input)) {
+    if(!/^\d+\+\d+$/.test(key)||!record(entry)) continue
+    for(const field of ['price','stock']) {
+      const n=entry[field]
+      if(Number.isFinite(n)&&n>=0) (result[key]??={})[field]=n
+    }
+  }
+  return result
+}
+
 export function drop(rate, count) {
   if (rate == null) return [null, null]
   const p = rate / 100000
@@ -28,6 +58,11 @@ export function monsterElement({el,elv}) {
   return el || (elv>0 ? '종류 미확인' : '무속성')
 }
 
+// Only the favorable matchup can fall below the other matchups' 0.1 floor.
+export function lowElementWarning(me,a,enemy,b) {
+  return b!=null && element(me,a,enemy,b)<.1-Number.EPSILON
+}
+
 export function effectiveElement(value, decrease) {
   return value == null ? null : Math.max(0,value-decrease)
 }
@@ -42,6 +77,7 @@ export function damage(coef, stats, res, reduction, me, a, enemy, b, bonus, acc=
 
 // Consume stock once across branches and reuse surplus from rounded batches.
 export function craft(root, quantity, recipes, choices={}, inventory={}) {
+  inventory=cleanInventory(inventory)
   const rows = new Map(), tree = []
   let fees = 0, unknown = false, enhancement = false
   function visit(recipe, need, ancestors, path) {
@@ -52,14 +88,15 @@ export function craft(root, quantity, recipes, choices={}, inventory={}) {
     recipe.mats.forEach(([code,n,plus],i)=>{
       const key = code+'+'+plus, id = path+'/'+i
       const entry = inventory[key] || {}
-      if (!rows.has(key)) rows.set(key,{key,code,plus,need:0,buy:0,left:Number(entry.stock)||0,price:entry.price})
+      if (!rows.has(key)) rows.set(key,{key,code,plus,need:0,buy:0,left:entry.stock??0,price:entry.price})
       const row = rows.get(key), amount = n*runs
       row.need += amount
-      const shortage = Math.max(0,amount-row.left)
-      row.left = Math.max(0,row.left-amount)
       const cycle = chain.includes(code)
       const options = cycle ? [] : recipes.filter(r=>r.out===code)
       const sub = options.find(r=>r.id===choices[id])
+      // Reserve stock for direct production first. Settle purchases after all batches.
+      const shortage = sub ? Math.max(0,amount-row.left) : amount
+      if(sub) row.left = Math.max(0,row.left-amount)
       tree.push({code,plus,amount,id,depth:ancestors.length,cycle,options,sub,shortage})
       if (sub && shortage) {
         if (plus) enhancement = true
@@ -71,6 +108,9 @@ export function craft(root, quantity, recipes, choices={}, inventory={}) {
   const produced = visit(root,quantity,[],root.id)
   let total = fees, missing = 0
   for (const row of rows.values()) {
+    const used=Math.min(row.left,row.buy)
+    row.buy-=used
+    row.left-=used
     if (row.buy && (row.price == null || row.price==='')) missing++
     else if (row.buy) total += row.buy*row.price
   }

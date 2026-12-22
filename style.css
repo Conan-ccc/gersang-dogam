@@ -5,6 +5,10 @@
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--page);color:var(--ink);font:15px/1.55 system-ui,"Malgun Gothic",sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 header{background:#152e4b;color:white}
+h1{margin:0 4% 0 0}
+h1 .brand{margin-right:0}
+.skip{position:absolute;top:-100px;left:8px;background:var(--paper);padding:10px;z-index:2}
+.skip:focus{top:8px}
 header>div,main,footer{width:min(1150px,94%);margin:auto}
 header>div,nav,.count,.branch,.switch{display:flex;align-items:center;gap:12px}
 .brand{font:bold 24px Georgia,"Batang",serif;letter-spacing:-1px;margin-right:4%;display:flex;align-items:center;gap:12px}
@@ -23,6 +27,7 @@ aside{padding:16px;position:sticky;top:12px}
 aside .grid{grid-template-columns:1fr 1fr;gap:7px}
 aside select:last-child{grid-column:1/-1}
 .affinity{color:var(--blue);font-size:14px}
+.outputs>div{display:flex;align-items:center;justify-content:end;min-height:40px}
 label[hidden]{display:none}
 aside .grid:empty{display:none}
 aside input{border-color:var(--blue);font-size:16px;padding:12px}
@@ -87,6 +92,9 @@ article>a:first-child[href="#monster"],article>a:first-child[href="#item"],artic
  td,th{padding:10px 7px}
 }
 @media(max-width:520px){
+ .damage>.grid:first-of-type{grid-template-columns:1fr}
+ a{min-height:40px;display:inline-flex;align-items:center;justify-content:center}
+ .brand{justify-content:start}
  nav{grid-template-columns:repeat(3,1fr)}
  nav a{padding:9px 0}
  .brand{font-size:21px;margin-bottom:6px}
