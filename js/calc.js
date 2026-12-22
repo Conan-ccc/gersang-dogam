@@ -24,11 +24,20 @@ export function element(me, a, enemy, b) {
   return a >= b ? 1 : Math.max(.1,1-1.5*(b-a)/100)
 }
 
-export function damage(coef, stats, res, reduction, me, a, enemy, b, bonus, acc=null) {
+export function monsterElement({el,elv}) {
+  return el || (elv>0 ? '종류 미확인' : '무속성')
+}
+
+export function effectiveElement(value, decrease) {
+  return value == null ? null : Math.max(0,value-decrease)
+}
+
+export function damage(coef, stats, res, reduction, me, a, enemy, b, bonus, acc=null, decrease=0) {
+  if (enemy==='종류 미확인') return null
   if ([...coef,...stats,res,reduction,a,b,bonus].includes(null)) return null
   const base = coef.reduce((sum,c,i)=>sum+c*(i===6 ? 1 : stats[i]),0)
   return Math.floor(base*(acc===null ? 1 : acc/70)*resistance(res,reduction)
-    *element(me,a,enemy,b)*(1+bonus/100))
+    *element(me,a,enemy,effectiveElement(b,decrease))*(1+bonus/100))
 }
 
 // Consume stock once across branches and reuse surplus from rounded batches.

@@ -1,8 +1,27 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {drop, craft, sale, enhance, resistance, element, damage} from './js/calc.js'
+import {drop, craft, sale, enhance, resistance, element, damage, monsterElement, effectiveElement} from './js/calc.js'
+import monsters from './data/monsters.json' with {type:'json'}
 import gear from './data/enhance.json' with {type:'json'}
 import recipes from './data/recipes.json' with {type:'json'}
+
+test('종류 미확인 5종은 무속성에서 제외하고 직접 선택 전 계산 보류',()=>{
+  const unknown=monsters.filter(m=>monsterElement(m)==='종류 미확인')
+  assert.deepEqual(unknown.map(m=>m.code).sort(),['I11','J124','J125','J38','J39'])
+  assert.equal(monsterElement({el:'',elv:0}),'무속성')
+  assert.equal(monsterElement({el:'물',elv:400}),'물')
+  assert.equal(damage([1],[100],0,0,'물',0,monsterElement(unknown[0]),20,0),null)
+})
+
+test('상대 속성값을 감소시킨 뒤 상성 적용, 최솟값 0',()=>{
+  assert.equal(effectiveElement(40,10),30)
+  assert.equal(effectiveElement(40,90),0)
+  assert.equal(effectiveElement(null,10),null)
+  const hit=n=>damage([1],[1000],0,0,'불',20,'물',40,0,null,n)
+  assert.equal(hit(0),258)
+  assert.equal(hit(40),430)
+  assert.equal(hit(100),430)
+})
 
 test('드랍 10만분율과 독립 시행',()=>{
   assert.deepEqual(drop(50000,2),[1,75])

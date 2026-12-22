@@ -1,4 +1,4 @@
-import {drop,enhance,damage,craft,sale} from './calc.js'
+import {drop,enhance,damage,craft,sale,monsterElement,effectiveElement} from './calc.js'
 
 const main=document.querySelector('main'), nav=document.querySelector('nav')
 function el(tag,...children) {
@@ -70,7 +70,16 @@ let monsters,items,recipes,dismantle,skills,spells,gear,byCode
 const name=c=>byCode.get(c)?.name ?? '품목 '+c
 const item=c=>link('item/'+c,name(c))
 const recipeLink=r=>link('craft/'+r.id,name(r.out)+' · '+r.kind+' / '+r.station)
-const describe=m=>m.name+' · '+m.place+' ('+m.code+')'
+const locationName=m=>m.place.includes(m.region)?m.place:[m.region,m.place].filter(Boolean).join(' / ')
+const affinity=m=>monsterElement(m)+(m.elv?' '+fmt(m.elv):'')
+const describe=m=>[m.name,locationName(m),affinity(m)].join(' · ')
+const shortValue=n=>n>0&&n<.005?'0.01 미만':fmt(n,2)
+function chanceText(n,rate) {
+  if(n==null) return '-'
+  // Finite trials can round to 100 even before formatting.
+  if(rate<100000 && n>=99.995) return '99.99% 이상'
+  return n>0&&n<.005?'0.01% 미만':fmt(n,2)+'%'
+}
 const elements=['무속성','물','불','바람','뇌전','땅']
 const stats=['공격력','힘','민첩','생명','지력','레벨','고정']
 const state={}
@@ -80,7 +89,7 @@ function catalog(tab,id) {
   const memory=state[tab]??={}
   const key=x=>String(x.id??x.code??x.idx)
   const label=x=>production?name(x.out):x.name
-  const note=x=>mon?[x.place,x.code,x.boss?'보스':''].filter(Boolean).join(' · '):
+  const note=x=>mon?[locationName(x),x.boss?'보스':''].filter(Boolean).join(' · '):
     goods?[x.cat,x.sub,x.code].filter(Boolean).join(' · '):production?x.kind+' · '+x.station:x.who.join(', ')
   const q=input('search',memory.q||'',()=>{memory.q=q.value;refresh()})
   q.placeholder=mon?'이름 또는 초성':goods?'이름, 초성, 분류':production?'결과물 이름 또는 초성':'용병 또는 스킬 이름'
@@ -94,14 +103,15 @@ function catalog(tab,id) {
   if(mon) {
     const choices=k=>[...new Set(data.map(m=>m[k]))].filter(Boolean).sort((a,b)=>a.localeCompare(b,'ko'))
     for(const [k,t,opts] of [['nation','국가',choices('nation')],['region','지역',choices('region')],
-      ['el','속성',elements],['boss','구분',['보스','일반']],['sort','정렬',['이름','체력','경험치']]]) {
-      const s=select(k==='sort'?opts:[['',t+' 전체'],...opts],()=>{memory[k]=s.value;refresh()},memory[k])
+      ['el','속성',[...elements,'종류 미확인']],['boss','구분',['보스','일반']],
+      ['sort','정렬',['이름','체력','경험치','속성값 높은 순','타격 저항','마법 저항']]]) {
+      const s=select(k==='sort'?opts.map(o=>[o,'정렬: '+o]):[['',t+' 전체'],...opts],()=>{memory[k]=s.value;refresh()},memory[k])
       s.setAttribute('aria-label',t)
       filters.append(s)
     }
   }
   function show(x) {
-    detail.replaceChildren(link(tab,'‹ 검색 결과'),el('p',note(x)),el('h2',label(x)))
+    detail.replaceChildren(link(tab,'‹ 검색 결과'),el('p',note(x)+(mon?' · '+x.code:'')),el('h2',label(x)))
     if(mon) monsterView(detail,x)
     else if(goods) itemView(detail,x)
     else if(production) craftView(detail,x)
@@ -110,10 +120,11 @@ function catalog(tab,id) {
   function refresh() {
     const term=norm(q.value)
     const results=data.filter(x=>x.search.includes(term)&&(!mon||
-      ['nation','region','el','boss'].every(k=>!memory[k]||memory[k]===(k==='boss'?x.boss?'보스':'일반':k==='el'?x.el||'무속성':x[k]))))
+      ['nation','region','el','boss'].every(k=>!memory[k]||memory[k]===(k==='boss'?x.boss?'보스':'일반':k==='el'?monsterElement(x):x[k]))))
     if(mon) {
-      const prop={체력:'hp',경험치:'exp'}[memory.sort]
-      results.sort((a,b)=>prop?(b[prop]??-1)-(a[prop]??-1):a.name.localeCompare(b.name,'ko'))
+      const score={체력:m=>m.hp,경험치:m=>m.exp,'속성값 높은 순':m=>m.elv,
+        '타격 저항':m=>m.res[0],'마법 저항':m=>m.res[1]}[memory.sort]
+      results.sort((a,b)=>score?(score(b)??-1)-(score(a)??-1):a.name.localeCompare(b.name,'ko'))
     }
     count.textContent=fmt(results.length)+'건'
     list.replaceChildren()
@@ -123,6 +134,7 @@ function catalog(tab,id) {
       const entries=results.slice(offset,offset+40)
       for(const x of entries) {
         const a=link(tab+'/'+key(x),el('b',label(x)),el('small',note(x)))
+        if(mon) a.append(el('small','체력 '+fmt(x.hp)+' · 저항(타격/마법) '+x.res.map(n=>fmt(n)).join('/')),el('strong.affinity',affinity(x)))
         if(x===(selected||results[0])) a.setAttribute('aria-current','true')
         list.append(a)
       }
@@ -142,13 +154,13 @@ function monsterView(box,m) {
   const mode=select(['솔로','파티'],update), kills=num(1000,update), out=el('div')
   box.append(grid(...Object.entries({'체력':fmt(m.hp),'경험치':fmt(m.exp),'마력':fmt(m.mp),
     '공격력':m.atk.map(n=>fmt(n)).join(' ~ '),'방어력':fmt(m.def),'레벨':fmt(m.level),
-    '타격 저항':fmt(m.res[0]),'마법 저항':fmt(m.res[1]),'속성':(m.el||'무속성')+' '+fmt(m.elv)})
+    '타격 저항':fmt(m.res[0]),'마법 저항':fmt(m.res[1]),'속성':monsterElement(m),'속성값':m.elv?fmt(m.elv):'-'})
     .map(([k,v])=>el('div.stat',el('small',k),el('b',v)))),
     title('드랍 아이템'),grid(field('사냥 방식',mode),field('사냥 마릿수',kills)),out,link('damage/'+m.code,'이 몬스터로 딜 계산'))
   function update() {
     out.replaceChildren(table('아이템|드랍률|기대 개수|1개 이상',m.drops.filter(d=>!mode.selectedIndex||!d[2]).map(([c,r,solo])=>{
       const [avg,chance]=drop(r,val(kills))
-      return [el('div',item(c),solo?' (솔로)':''),pct(r==null?null:r/1000),fmt(avg,5),pct(chance)]
+      return [el('div',item(c),solo?' (솔로)':''),pct(r==null?null:r/1000),shortValue(avg),chanceText(chance,r)]
     })))
   }
   update()
@@ -286,17 +298,21 @@ function damageView(id,idx) {
     return search
   }
   const type=select(['타격','마법'],draw), info=el('p'), formula=el('p'), result=el('div.result')
+  const manual=select(['종류 미확인',...elements],draw)
+  const choose=field('상대 속성 종류가 미확인이야. 직접 선택해 줘.',manual)
+  let previous
   const coef=stats.map(()=>num('',draw,1e9,-1e9,'any'))
   const specs=['A','B'].map(letter=>{
     const values=[1000,0,0,0,0,1,0,0,0,70].map(n=>num(n,draw,1e12,0,'any'))
     const element=select(elements,draw)
-    const labels=[...stats.slice(0,6),'저항 감소','속성값','스킬 데미지 증가 (%)','마법 명중률']
-    return {values,element,box:el('section',title('스펙 '+letter),
-      grid(...values.map((v,i)=>field(labels[i],v)),field('내 속성',element)))}
+    const labels=[...stats.slice(0,6),'저항 감소','내 속성값','스킬 데미지 증가 (%)','마법 명중률']
+    const decrease=num(0,draw,1e12,0,'any')
+    return {values,element,decrease,box:el('section',title('스펙 '+letter),
+      grid(...values.map((v,i)=>field(labels[i],v)),field('내 속성',element),field('속성값 감소',decrease)))}
   })
   main.append(el('article',el('h2','딜 계산기'),grid(el('div',field('용병·스킬 검색',filterSelect(skills,skill,s=>s.name+' · '+s.who.join(', '))),field('용병 스킬',skill)),
     el('div',field('몬스터 검색',filterSelect(monsters,target,describe)),field('상대 몬스터',target))),field('저항 종류',type),info,
-    title('스킬 계수'),formula,grid(...coef.map((x,i)=>field(stats[i],x))),result,
+    choose,title('스킬 계수'),formula,grid(...coef.map((x,i)=>field(stats[i],x))),result,
     el('div.pair',...specs.map(s=>s.box)),el('p','속성 배율은 유저 계산기 식을 적용한 참고값이야. 명중률 보정 스킬은 명중률을 70으로 나눠 적용해.')))
   function load(){
     const s=skills[skill.value]
@@ -307,14 +323,23 @@ function damageView(id,idx) {
   }
   function draw(){
     const s=skills[skill.value], m=monsters.find(m=>m.code===target.value)
-    info.textContent='체력 '+fmt(m.hp)+' · 타격 '+fmt(m.res[0])+' · 마법 '+fmt(m.res[1])+' · '+(m.el||'무속성')+' '+fmt(m.elv)
-    const ds=specs.map(({values,element})=>{
+    if(previous!==m.code) {
+      previous=m.code
+      manual.selectedIndex=0
+    }
+    const kind=monsterElement(m)
+    choose.hidden=kind!=='종류 미확인'
+    const enemy=choose.hidden?kind:manual.value
+    info.textContent='체력 '+fmt(m.hp)+' · 타격 저항 '+fmt(m.res[0])+' · 마법 저항 '+fmt(m.res[1])+
+      ' · 상대 속성 '+enemy+' · 상대 속성값 '+fmt(m.elv)
+    const ds=specs.map(({values,element,decrease})=>{
       const v=values.map(val)
       return damage(coef.map(x=>x.value===''?null:val(x)),v.slice(0,6),m.res[type.selectedIndex],v[6],
-        element.value,v[7],m.el,m.elv,v[8],s.acc?v[9]:null)
+        element.value,v[7],enemy,m.elv,v[8],s.acc?v[9]:null,val(decrease))
     })
     result.replaceChildren(grid(...ds.map((d,i)=>el('div',el('small',(i?'B':'A')+' 예상 데미지'),el('h2',fmt(d)),
-      '필요 타수 '+(d>0&&m.hp!=null?fmt(Math.ceil(m.hp/d)):'-')))),
+      '필요 타수 '+(d>0&&m.hp!=null?fmt(Math.ceil(m.hp/d)):'-'),
+      el('p','적용 상대 속성값 '+fmt(effectiveElement(m.elv,val(specs[i].decrease))))))),
       el('b','A 대비 B 증가율 '+pct(ds[0]>0&&ds[1]!=null?(ds[1]/ds[0]-1)*100:null)))
   }
   load()
